@@ -4,13 +4,10 @@
 /* Define to 1 if you have the <inttypes.h> header file. */
 #define HAVE_INTTYPES_H 1
 
-/* Define to 1 if you have the `m' library (-lm). */
+/* Define to 1 if you have the 'm' library (-lm). */
 #define HAVE_LIBM 1
 
-/* Define to 1 if you have the <memory.h> header file. */
-#define HAVE_MEMORY_H 1
-
-/* Define to 1 if you have the `memset' function. */
+/* Define to 1 if you have the 'memset' function. */
 #define HAVE_MEMSET 1
 
 /* Define to 1 if you have the <stdint.h> header file. */
@@ -47,16 +44,21 @@
 #define PACKAGE_NAME "rftg"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "rftg 0.9.2"
+#define PACKAGE_STRING "rftg 0.9.4"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "rftg"
 
-/* Define to the version of this package. */
-#define PACKAGE_VERSION "0.9.2"
+/* Define to the home page for this package. */
+#define PACKAGE_URL ""
 
-/* Define to 1 if you have the ANSI C header files. */
+/* Define to the version of this package. */
+#define PACKAGE_VERSION "0.9.4"
+
+/* Define to 1 if all of the C89 standard headers exist (not just the ones
+   required in a freestanding environment). This macro is provided for
+   backward compatibility; new code need not use it. */
 #define STDC_HEADERS 1
 
 /* Version number of package */
-#define VERSION "0.9.2"
+#define VERSION "0.9.4"

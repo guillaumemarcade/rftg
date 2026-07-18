@@ -1902,7 +1902,7 @@ void connect_dialog(GtkMenuItem *menu_item, gpointer data)
 	gtk_table_attach_defaults(GTK_TABLE(table), port, 3, 4, 0, 1);
 
 	/* Make a separator */
-	hsep = gtk_hseparator_new();
+	hsep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Add separator to table */
 	gtk_table_attach_defaults(GTK_TABLE(table), hsep, 0, 4, 1, 2);
@@ -1962,7 +1962,7 @@ with the password you enter.");
 	gtk_table_attach_defaults(GTK_TABLE(table), login_status, 0, 4, 5, 6);
 
 	/* Add table to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), table);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), table);
 
 	/* Connect the entries' activate signal to the accept response on the dialog */
 	g_signal_connect(G_OBJECT(server), "activate",
@@ -2487,7 +2487,7 @@ void create_dialog(GtkButton *button, gpointer data)
 	gtk_table_attach_defaults(GTK_TABLE(table), pass, 1, 2, 1, 2);
 
 	/* Create vbox to hold expansion selection radio buttons */
-	exp_box = gtk_vbox_new(FALSE, 0);
+	exp_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Clear first radio button */
 	radio[0] = NULL;
@@ -2519,7 +2519,7 @@ void create_dialog(GtkButton *button, gpointer data)
 
 	/* Create label and scale for minimum number of players */
 	label = gtk_label_new("Minimum players:");
-	min_player = gtk_hscale_new_with_range(2, 4, 1);
+	min_player = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 2, 4, 1);
 
 	/* Add handler */
 	g_signal_connect(G_OBJECT(min_player), "value-changed",
@@ -2531,7 +2531,7 @@ void create_dialog(GtkButton *button, gpointer data)
 
 	/* Create label and scale for maximum number of players */
 	label = gtk_label_new("Maximum players:");
-	max_player = gtk_hscale_new_with_range(2, 4, 1);
+	max_player = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 2, 4, 1);
 
 	/* Add handler */
 	g_signal_connect(G_OBJECT(max_player), "value-changed",
@@ -2581,7 +2581,7 @@ void create_dialog(GtkButton *button, gpointer data)
 	                          0, 2, 7, 8);
 
 	/* Add table to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), table);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), table);
 
 	/* Loop over expansion levels */
 	for (i = 0; exp_names[i]; i++)
@@ -2765,7 +2765,7 @@ void join_game(GtkButton *button, gpointer data)
 		                                     GTK_RESPONSE_REJECT, NULL);
 
 		/* Create hbox to hold password entry widgets */
-		hbox = gtk_hbox_new(FALSE, 0);
+		hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 		/* Create label and text entry for game password */
 		label = gtk_label_new("Game password:");
@@ -2779,7 +2779,7 @@ void join_game(GtkButton *button, gpointer data)
 		gtk_box_pack_start(GTK_BOX(hbox), password, TRUE, TRUE, 0);
 
 		/* Add hbox to dialog */
-		gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), hbox);
+		gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), hbox);
 
 		/* Connect the entry's activate signal to the accept response on the dialog */
 		g_signal_connect(G_OBJECT(password), "activate", G_CALLBACK(enter_callback),

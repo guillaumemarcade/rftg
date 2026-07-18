@@ -29,7 +29,7 @@
 /* Apple OS X specific-code */
 #ifdef __APPLE__
 #include "CoreFoundation/CoreFoundation.h"
-#include <gtkmacintegration/gtkosxapplication.h>
+#include <gtkosxapplication.h>
 #endif
 
 #define TITLE "Race for the Galaxy " RELEASE
@@ -719,9 +719,19 @@ static void clear_log(void)
 }
 
 /*
+ * GTK3 helper: fetch a widget's current allocation by value.
+ */
+static GtkAllocation widget_allocation(GtkWidget *w)
+{
+	GtkAllocation a;
+	gtk_widget_get_allocation(w, &a);
+	return a;
+}
+
+/*
  * Draw a line across the message text view.
  */
-static gboolean message_view_expose(GtkWidget *text_view, GdkEventExpose *event,
+static gboolean message_view_expose(GtkWidget *text_view, cairo_t *cr,
                                     gpointer data)
 {
 	int x, y;
@@ -736,10 +746,14 @@ static gboolean message_view_expose(GtkWidget *text_view, GdkEventExpose *event,
 	if (!y) return FALSE;
 
 	/* Get widget width */
-	w = text_view->allocation.width;
+	w = widget_allocation(text_view).width;
 
 	/* Draw line across window */
-	gdk_draw_line(event->window, text_view->style->black_gc, 0, y, w, y);
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	cairo_set_line_width(cr, 1.0);
+	cairo_move_to(cr, 0, y + 0.5);
+	cairo_line_to(cr, w, y + 0.5);
+	cairo_stroke(cr);
 
 	/* Continue handling event */
 	return FALSE;
@@ -863,7 +877,7 @@ static void reset_text_separator(void)
 
 	/* Invalidate old line */
 	gtk_widget_queue_draw_area(message_view, 0, y,
-	                           message_view->allocation.width, 1);
+	                           widget_allocation(message_view).width, 1);
 
 	/* Get message buffer */
 	message_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(message_view));
@@ -1714,18 +1728,15 @@ static int hand_first_key;
 /*
  * Draw extra text on top of a GtkImage's window.
  */
-static gboolean draw_extra_text(GtkWidget *image, GdkEventExpose *event,
+static gboolean draw_extra_text(GtkWidget *image, cairo_t *cr,
                                 gpointer data)
 {
-	GdkWindow *w;
+	GtkAllocation alloc;
 	PangoLayout *layout;
 	PangoFontDescription *font;
 	int tw, th;
 	int x = 0, y = 0;
 	struct extra_info *ei = (struct extra_info *)data;
-
-	/* Get window to draw on */
-	w = gtk_widget_get_window(image);
 
 	/* Create pango layout */
 	layout = gtk_widget_create_pango_layout(image, NULL);
@@ -1748,24 +1759,29 @@ static gboolean draw_extra_text(GtkWidget *image, GdkEventExpose *event,
 	/* Check for centered text */
 	if (!ei->top_left)
 	{
-		/* Compute point to start drawing */
-		x = (image->allocation.width - tw) / 2 + image->allocation.x;
-		y = (image->allocation.height - th) / 2 + image->allocation.y;
+		/* Compute point to start drawing (draw cr is widget-relative) */
+		alloc = widget_allocation(image);
+		x = (alloc.width - tw) / 2;
+		y = (alloc.height - th) / 2;
 	}
 
 	/* Draw border around text if asked */
 	if (ei->border)
 	{
-		gdk_draw_layout(w, image->style->white_gc, x - 1, y - 1,layout);
-		gdk_draw_layout(w, image->style->white_gc, x + 1, y + 1,layout);
-		gdk_draw_layout(w, image->style->white_gc, x + 1, y - 1,layout);
-		gdk_draw_layout(w, image->style->white_gc, x - 1, y + 1,layout);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_move_to(cr, x - 1, y - 1); pango_cairo_show_layout(cr, layout);
+		cairo_move_to(cr, x + 1, y + 1); pango_cairo_show_layout(cr, layout);
+		cairo_move_to(cr, x + 1, y - 1); pango_cairo_show_layout(cr, layout);
+		cairo_move_to(cr, x - 1, y + 1); pango_cairo_show_layout(cr, layout);
 	}
 
 	/* Draw layout on top of image */
-	gdk_draw_layout(w, image->style->black_gc, x, y, layout);
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	cairo_move_to(cr, x, y);
+	pango_cairo_show_layout(cr, layout);
 
-	/* Free font description */
+	/* Free layout and font description */
+	g_object_unref(layout);
 	pango_font_description_free(font);
 
 	/* Continue handling event */
@@ -1891,7 +1907,7 @@ static GtkWidget *new_image_box(design *d_ptr, int w, int h, int color,
 	if (accel_key >= 0 && accel_key < MAX_ACCEL)
 	{
 		/* Connect expose-event to draw extra text */
-		g_signal_connect_after(G_OBJECT(image), "expose-event",
+		g_signal_connect_after(G_OBJECT(image), "draw",
 		                       G_CALLBACK(draw_extra_text),
 		                       &card_extra_info[accel_key]);
 	}
@@ -2285,8 +2301,8 @@ void redraw_hand(void)
 	}
 
 	/* Get hand area width and height */
-	width = hand_area->allocation.width;
-	height = hand_area->allocation.height;
+	width = widget_allocation(hand_area).width;
+	height = widget_allocation(hand_area).height;
 
 	/* Get width of individual card */
 	card_w = width / 8;
@@ -2350,7 +2366,7 @@ void redraw_hand(void)
 		                                       key_count : -1);
 
 		/* Place event box */
-		gtk_fixed_put(GTK_FIXED(hand_area), box, count * width,
+		gtk_layout_put(GTK_LAYOUT(hand_area), box, count * width,
 		              i_ptr->selected && i_ptr->push ? 0 :
 		                                             height - card_h);
 
@@ -2367,7 +2383,7 @@ void redraw_hand(void)
 				/* Add key handler for select all */
 				gtk_widget_add_accelerator(box, "key-select-all",
 				                           window_accel,
-				                           GDK_F12, 0, 0);
+				                           GDK_KEY_F12, 0, 0);
 
 				/* Connect key-select-all */
 				g_signal_connect(G_OBJECT(box), "key-select-all",
@@ -2377,7 +2393,7 @@ void redraw_hand(void)
 				/* Add key handler for deselect all */
 				gtk_widget_add_accelerator(box, "key-deselect-all",
 				                           window_accel,
-				                           GDK_F12, GDK_SHIFT_MASK, 0);
+				                           GDK_KEY_F12, GDK_SHIFT_MASK, 0);
 
 				/* Connect key-deselect-all */
 				g_signal_connect(G_OBJECT(box), "key-deselect-all",
@@ -2405,7 +2421,7 @@ void redraw_hand(void)
 					/* Add numeric key handler */
 					gtk_widget_add_accelerator(box, "key-signal",
 					                           window_accel,
-					                           GDK_1 + key_count, 0, 0);
+					                           GDK_KEY_1 + key_count, 0, 0);
 				}
 
 				/* Connect key-signal */
@@ -2456,8 +2472,8 @@ static void redraw_table_area(int who, GtkWidget *area)
 	if (n < 12) n = 12;
 
 	/* Get hand area width and height */
-	width = area->allocation.width;
-	height = area->allocation.height;
+	width = widget_allocation(area).width;
+	height = widget_allocation(area).height;
 
 	/* Check for wide area */
 	if (width > height)
@@ -2540,7 +2556,7 @@ static void redraw_table_area(int who, GtkWidget *area)
 		                                       key_count : -1);
 
 		/* Place event box */
-		gtk_fixed_put(GTK_FIXED(area), box, x * width, y * height);
+		gtk_layout_put(GTK_LAYOUT(area), box, x * width, y * height);
 
 		/* Show image */
 		gtk_widget_show_all(box);
@@ -2561,7 +2577,7 @@ static void redraw_table_area(int who, GtkWidget *area)
 			                         i_ptr->eligible || i_ptr->color, 0, 1, -1);
 
 			/* Place box on card */
-			gtk_fixed_put(GTK_FIXED(area), good_box,
+			gtk_layout_put(GTK_LAYOUT(area), good_box,
 			              x * width + card_w / 4,
 			              i_ptr->selected && i_ptr->push ?
 			                  y * height :
@@ -2612,7 +2628,7 @@ static void redraw_table_area(int who, GtkWidget *area)
 					/* Add numeric key handler */
 					gtk_widget_add_accelerator(box, "key-signal",
 					                           window_accel,
-					                           GDK_1 + key_count, 0, 0);
+					                           GDK_KEY_1 + key_count, 0, 0);
 				}
 
 				/* Connect key-signal */
@@ -2761,8 +2777,8 @@ void redraw_goal(void)
 	gtk_container_foreach(GTK_CONTAINER(goal_area), destroy_widget, NULL);
 
 	/* Get goal area width and height */
-	width = goal_area->allocation.width;
-	height = goal_area->allocation.height;
+	width = widget_allocation(goal_area).width;
+	height = widget_allocation(goal_area).height;
 
 	/* Loop over goals */
 	for (i = 0; i < MAX_GOAL; i++)
@@ -2800,7 +2816,7 @@ void redraw_goal(void)
 		g_object_unref(G_OBJECT(buf));
 
 		/* Place image */
-		gtk_fixed_put(GTK_FIXED(goal_area), image, 0, y * height / 100);
+		gtk_layout_put(GTK_LAYOUT(goal_area), image, 0, y * height / 100);
 
 		/* Add tooltip */
 		gtk_widget_set_tooltip_text(image, goal_tooltip(&real_game, i));
@@ -4144,7 +4160,7 @@ static void redraw_status_area(int who, GtkWidget *box)
 	gtk_box_pack_start(GTK_BOX(box), label, TRUE, TRUE, 0);
 
 	/* Get status area height */
-	height = box->allocation.height;
+	height = widget_allocation(box).height;
 
 	/* Check for online game */
 	if (client_state != CS_DISCONN)
@@ -4230,7 +4246,7 @@ static void redraw_status_area(int who, GtkWidget *box)
 	ei->border = 1;
 
 	/* Connect expose-event to draw extra text */
-	g_signal_connect_after(G_OBJECT(image), "expose-event",
+	g_signal_connect_after(G_OBJECT(image), "draw",
 	                       G_CALLBACK(draw_extra_text), ei);
 
 	/* Destroy our copy of the icon */
@@ -4259,7 +4275,7 @@ static void redraw_status_area(int who, GtkWidget *box)
 	ei->border = 1;
 
 	/* Connect expose-event to draw extra text */
-	g_signal_connect_after(G_OBJECT(image), "expose-event",
+	g_signal_connect_after(G_OBJECT(image), "draw",
 	                       G_CALLBACK(draw_extra_text), ei);
 
 	/* Destroy our copy of the icon */
@@ -4295,7 +4311,7 @@ static void redraw_status_area(int who, GtkWidget *box)
 		ei->border = 1;
 
 		/* Connect expose-event to draw extra text */
-		g_signal_connect_after(G_OBJECT(image), "expose-event",
+		g_signal_connect_after(G_OBJECT(image), "draw",
 		                       G_CALLBACK(draw_extra_text), ei);
 
 		/* Destroy our copy of the icon */
@@ -4331,7 +4347,7 @@ static void redraw_status_area(int who, GtkWidget *box)
 		ei->border = 0;
 
 		/* Connect expose-event to draw extra text */
-		g_signal_connect_after(G_OBJECT(image), "expose-event",
+		g_signal_connect_after(G_OBJECT(image), "draw",
 							   G_CALLBACK(draw_extra_text), ei);
 
 		/* Destroy our copy of the icon */
@@ -4367,7 +4383,7 @@ static void redraw_status_area(int who, GtkWidget *box)
 		ei->border = 0;
 
 		/* Connect expose-event to draw extra text */
-		g_signal_connect_after(G_OBJECT(image), "expose-event",
+		g_signal_connect_after(G_OBJECT(image), "draw",
 		                       G_CALLBACK(draw_extra_text), ei);
 
 		/* Destroy our copy of the icon */
@@ -4553,7 +4569,7 @@ void redraw_status(void)
 	ei->border = 1;
 
 	/* Connect expose-event to draw extra text */
-	g_signal_connect_after(G_OBJECT(draw_image), "expose-event",
+	g_signal_connect_after(G_OBJECT(draw_image), "draw",
 	                       G_CALLBACK(draw_extra_text), ei);
 
 	/* Destroy our copy of the icon */
@@ -4583,7 +4599,7 @@ void redraw_status(void)
 	ei->border = 1;
 
 	/* Connect expose-event to draw extra text */
-	g_signal_connect_after(G_OBJECT(discard_image), "expose-event",
+	g_signal_connect_after(G_OBJECT(discard_image), "draw",
 	                       G_CALLBACK(draw_extra_text), ei);
 
 	/* Destroy our copy of the icon */
@@ -4614,7 +4630,7 @@ void redraw_status(void)
 	ei->border = 1;
 
 	/* Connect expose-event to draw extra text */
-	g_signal_connect_after(G_OBJECT(pool_image), "expose-event",
+	g_signal_connect_after(G_OBJECT(pool_image), "draw",
 	                       G_CALLBACK(draw_extra_text), ei);
 
 	/* Destroy our copy of the icon */
@@ -4768,50 +4784,73 @@ static void status_resize(void)
 }
 
 /*
- * Request new height for table area, computed from area width.
- */
-static void table_request(GtkWidget *widget, GtkRequisition *requisition,
-                          gpointer data)
-{
-#if 0
-	int req_height;
-
-	/* Determine height to request */
-	req_height = (widget->allocation.width / 4) * CARD_HEIGHT / CARD_WIDTH;
-
-	/* Request height to match width */
-	gtk_widget_set_size_request(widget, 0, req_height);
-#endif
-
-	/* Request smallest size possible */
-	gtk_widget_set_size_request(widget, 0, 0);
-}
-
-/*
- * Request new height for hand area, computed from area width.
- */
-static void hand_request(GtkWidget *widget, GtkRequisition *requisition,
-                         gpointer data)
-{
-	int req_height;
-
-	/* Determine height to request */
-	req_height = (widget->allocation.width / 8) * CARD_HEIGHT / CARD_WIDTH;
-
-	/* Add 10% for sliding cards up */
-	req_height = 11 * req_height / 10;
-
-	/* Request height to match width */
-	gtk_widget_set_size_request(widget, 0, req_height);
-}
-
-/*
  * Hand area is re-allocated.
+ *
+ * GTK+ 3 removed the "size-request" signal, so the height-for-width
+ * negotiation formerly done in hand_request() is folded in here: we
+ * request a height matching the current width (card aspect ratio).
  */
+/*
+ * Pending idle redraw handles.
+ *
+ * Redrawing cannot be done directly from a "size-allocate" handler:
+ * widgets added to a container during the allocation pass never get
+ * allocated themselves and remain invisible.  Defer to an idle
+ * callback instead.
+ */
+static guint table_redraw_id;
+static guint goal_redraw_id;
+
+/*
+ * Idle callback to redraw hand and table after a resize.
+ */
+static gboolean table_redraw_idle(gpointer data)
+{
+	/* Clear pending handle */
+	table_redraw_id = 0;
+
+	/* Redraw hand and table */
+	redraw_table();
+	redraw_hand();
+
+	/* Do not call again */
+	return FALSE;
+}
+
+/*
+ * Idle callback to redraw goal area after a resize.
+ */
+static gboolean goal_redraw_idle(gpointer data)
+{
+	/* Clear pending handle */
+	goal_redraw_id = 0;
+
+	/* Redraw goal area */
+	redraw_goal();
+
+	/* Do not call again */
+	return FALSE;
+}
+
 static void hand_allocated(GtkWidget *widget, GtkAllocation *allocation,
                            gpointer data)
 {
 	static int old_width, old_height;
+	static int old_req = -1;
+	int req_height;
+
+	/* Determine height to request from current width */
+	req_height = (allocation->width / 8) * CARD_HEIGHT / CARD_WIDTH;
+
+	/* Add 10% for sliding cards up */
+	req_height = 11 * req_height / 10;
+
+	/* Update requested height only when it changed (avoids relayout loop) */
+	if (req_height != old_req)
+	{
+		old_req = req_height;
+		gtk_widget_set_size_request(widget, 0, req_height);
+	}
 
 	/* Check for no difference from before */
 	if (allocation->width == old_width && allocation->height == old_height)
@@ -4824,9 +4863,9 @@ static void hand_allocated(GtkWidget *widget, GtkAllocation *allocation,
 	old_width = allocation->width;
 	old_height = allocation->height;
 
-	/* Redraw hand and table */
-	redraw_table();
-	redraw_hand();
+	/* Schedule redraw of hand and table */
+	if (!table_redraw_id)
+		table_redraw_id = g_idle_add(table_redraw_idle, NULL);
 }
 
 /*
@@ -4848,8 +4887,9 @@ static void goal_allocated(GtkWidget *widget, GtkAllocation *allocation,
 	old_width = allocation->width;
 	old_height = allocation->height;
 
-	/* Redraw goal area */
-	redraw_goal();
+	/* Schedule redraw of goal area */
+	if (!goal_redraw_id)
+		goal_redraw_id = g_idle_add(goal_redraw_idle, NULL);
 }
 
 /*
@@ -5473,7 +5513,7 @@ static void prestige_pressed(GtkButton *button, gpointer data)
 		}
 
 		/* Skip unselectable */
-		if (!GTK_WIDGET_SENSITIVE(toggle)) continue;
+		if (!gtk_widget_get_sensitive(toggle)) continue;
 
 		/* Set prestige action */
 		prestige_action = i;
@@ -5622,7 +5662,7 @@ static void combo_down(GtkWidget *widget, gpointer data)
 static void gui_choose_action_advanced(game *g, int who, int action[2], int one)
 {
 	GtkWidget *image, *label;
-	int i, a, h, n = 0, key = GDK_1;
+	int i, a, h, n = 0, key = GDK_KEY_1;
 
 	/* Deactivate action button */
 	gtk_widget_set_sensitive(action_button, FALSE);
@@ -5657,7 +5697,7 @@ static void gui_choose_action_advanced(game *g, int who, int action[2], int one)
 	}
 
 	/* Get height of action box */
-	h = action_box->allocation.height - 10;
+	h = widget_allocation(action_box).height - 10;
 
 	/* Loop over actions */
 	for (i = 0; i < MAX_ACTION; i++)
@@ -5711,7 +5751,7 @@ static void gui_choose_action_advanced(game *g, int who, int action[2], int one)
 		if (client_state == CS_DISCONN)
 		{
 			/* XXX Wrap to '0' instead of ':' */
-			if (key == GDK_1 + 9) key = GDK_0;
+			if (key == GDK_KEY_1 + 9) key = GDK_KEY_0;
 
 			/* Add hander for numeric keypresses */
 			gtk_widget_add_accelerator(action_toggle[i], "key-signal",
@@ -5803,7 +5843,7 @@ static void gui_choose_action_advanced(game *g, int who, int action[2], int one)
 		{
 			/* Add 'P' keypress */
 			gtk_widget_add_accelerator(prestige_toggle, "key-signal",
-			                           window_accel, GDK_p, 0, 0);
+			                           window_accel, GDK_KEY_p, 0, 0);
 		}
 
 		/* Connect "pointer enter" signal */
@@ -5901,7 +5941,7 @@ static void gui_choose_action_advanced(game *g, int who, int action[2], int one)
 void gui_choose_action(game *g, int who, int action[2], int one)
 {
 	GtkWidget *prestige = NULL, *image, *label, *group;
-	int i, h, key = GDK_1;
+	int i, h, key = GDK_KEY_1;
 
 	/* Check for advanced game */
 	if (real_game.advanced)
@@ -5929,7 +5969,7 @@ void gui_choose_action(game *g, int who, int action[2], int one)
 	group = NULL;
 
 	/* Get height of action box */
-	h = action_box->allocation.height - 10;
+	h = widget_allocation(action_box).height - 10;
 
 	/* Loop over actions */
 	for (i = 0; i < MAX_ACTION; i++)
@@ -6043,7 +6083,7 @@ void gui_choose_action(game *g, int who, int action[2], int one)
 		{
 			/* Add 'P' keypress */
 			gtk_widget_add_accelerator(prestige, "key-signal",
-			                           window_accel, GDK_p, 0, 0);
+			                           window_accel, GDK_KEY_p, 0, 0);
 		}
 
 		/* Connect "pointer enter" signal */
@@ -7050,7 +7090,7 @@ void gui_choose_settle(game *g, int who, int cidx[], int oidx[], int *num,
 	gtk_label_set_text(GTK_LABEL(action_prompt), "Choose Settle power");
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Loop over powers */
 	for (i = 0; i < *num; i++)
@@ -7102,14 +7142,14 @@ void gui_choose_settle(game *g, int who, int cidx[], int oidx[], int *num,
 		}
 
 		/* Append option to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 	}
 
 	/* Append no choice option */
 	sprintf(buf, "None (done with Settle)");
 
 	/* Append option to combo box */
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 
 	/* Set first choice */
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
@@ -7450,7 +7490,7 @@ void gui_choose_takeover_prevent(game *g, int who, int list[], int *num,
 	gtk_label_set_text(GTK_LABEL(action_prompt), buf);
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Loop over powers */
 	for (i = 0; i < *num; i++)
@@ -7466,14 +7506,14 @@ void gui_choose_takeover_prevent(game *g, int who, int list[], int *num,
 		                            b_ptr->d_ptr->name);
 
 		/* Append option to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 	}
 
 	/* Add choice for no prevention */
 	sprintf(buf, "None (allow all takeovers)");
 
 	/* Append option to combo box */
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 
 	/* Set last choice */
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), *num);
@@ -7483,11 +7523,11 @@ void gui_choose_takeover_prevent(game *g, int who, int list[], int *num,
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(combo, "key-signal", window_accel,
-	                           GDK_F12, 0, 0);
+	                           GDK_KEY_F12, 0, 0);
 	gtk_widget_add_accelerator(combo, "up-signal", window_accel,
-	                           GDK_Up, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Up, GDK_SHIFT_MASK, 0);
 	gtk_widget_add_accelerator(combo, "down-signal", window_accel,
-	                           GDK_Down, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Down, GDK_SHIFT_MASK, 0);
 
 	/* Connect key signals */
 	g_signal_connect(G_OBJECT(combo), "key-signal",
@@ -7899,7 +7939,7 @@ void gui_choose_consume(game *g, int who, int cidx[], int oidx[], int *num,
 	gtk_label_set_text(GTK_LABEL(action_prompt), "Choose Consume power");
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Loop over powers */
 	for (i = 0; i < *num; i++)
@@ -8119,7 +8159,7 @@ void gui_choose_consume(game *g, int who, int cidx[], int oidx[], int *num,
 		}
 
 		/* Append option to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 	}
 
 	/* Check for all optional powers */
@@ -8129,7 +8169,7 @@ void gui_choose_consume(game *g, int who, int cidx[], int oidx[], int *num,
 		sprintf(buf, "None (done with Consume)");
 
 		/* Append option to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 	}
 
 	/* Set first choice */
@@ -8140,11 +8180,11 @@ void gui_choose_consume(game *g, int who, int cidx[], int oidx[], int *num,
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(combo, "key-signal", window_accel,
-	                           GDK_F12, 0, 0);
+	                           GDK_KEY_F12, 0, 0);
 	gtk_widget_add_accelerator(combo, "up-signal", window_accel,
-	                           GDK_Up, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Up, GDK_SHIFT_MASK, 0);
 	gtk_widget_add_accelerator(combo, "down-signal", window_accel,
-	                           GDK_Down, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Down, GDK_SHIFT_MASK, 0);
 
 	/* Connect key signals */
 	g_signal_connect(G_OBJECT(combo), "key-signal",
@@ -8767,7 +8807,7 @@ void gui_choose_produce(game *g, int who, int cidx[], int oidx[], int num)
 	gtk_label_set_text(GTK_LABEL(action_prompt), "Choose Produce power");
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Loop over powers */
 	for (i = 0; i < num; i++)
@@ -8879,7 +8919,7 @@ void gui_choose_produce(game *g, int who, int cidx[], int oidx[], int num)
 		buf[0] = toupper(buf[0]);
 
 		/* Append option to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 	}
 
 	/* Set first choice */
@@ -8890,11 +8930,11 @@ void gui_choose_produce(game *g, int who, int cidx[], int oidx[], int num)
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(combo, "key-signal", window_accel,
-	                           GDK_F12, 0, 0);
+	                           GDK_KEY_F12, 0, 0);
 	gtk_widget_add_accelerator(combo, "up-signal", window_accel,
-	                           GDK_Up, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Up, GDK_SHIFT_MASK, 0);
 	gtk_widget_add_accelerator(combo, "down-signal", window_accel,
-	                           GDK_Down, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Down, GDK_SHIFT_MASK, 0);
 
 	/* Connect key signals */
 	g_signal_connect(G_OBJECT(combo), "key-signal",
@@ -9070,7 +9110,7 @@ int gui_choose_search_type(game *g, int who)
 	gtk_label_set_text(GTK_LABEL(action_prompt), "Choose Search category");
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Loop over search categories */
 	for (i = 0; i < MAX_SEARCH; i++)
@@ -9086,7 +9126,7 @@ int gui_choose_search_type(game *g, int who)
 		buf[0] = toupper(buf[0]);
 
 		/* Append option to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo), buf);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), buf);
 	}
 
 	/* Set first choice */
@@ -9097,11 +9137,11 @@ int gui_choose_search_type(game *g, int who)
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(combo, "key-signal", window_accel,
-	                           GDK_F12, 0, 0);
+	                           GDK_KEY_F12, 0, 0);
 	gtk_widget_add_accelerator(combo, "up-signal", window_accel,
-	                           GDK_Up, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Up, GDK_SHIFT_MASK, 0);
 	gtk_widget_add_accelerator(combo, "down-signal", window_accel,
-	                           GDK_Down, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Down, GDK_SHIFT_MASK, 0);
 
 	/* Connect key signals */
 	g_signal_connect(G_OBJECT(combo), "key-signal",
@@ -9179,12 +9219,12 @@ int gui_choose_search_keep(game *g, int who, int arg1, int arg2)
 	i_ptr->color = 1;
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Append options to combo box */
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo),
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo),
 	                          "Discard (keep searching)");
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), "Keep card");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "Keep card");
 
 	/* Set first choice */
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
@@ -9194,11 +9234,11 @@ int gui_choose_search_keep(game *g, int who, int arg1, int arg2)
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(combo, "key-signal", window_accel,
-	                           GDK_F12, 0, 0);
+	                           GDK_KEY_F12, 0, 0);
 	gtk_widget_add_accelerator(combo, "up-signal", window_accel,
-	                           GDK_Up, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Up, GDK_SHIFT_MASK, 0);
 	gtk_widget_add_accelerator(combo, "down-signal", window_accel,
-	                           GDK_Down, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Down, GDK_SHIFT_MASK, 0);
 
 	/* Connect key signals */
 	g_signal_connect(G_OBJECT(combo), "key-signal",
@@ -9252,13 +9292,13 @@ int gui_choose_oort_kind(game *g, int who)
 	gtk_widget_set_sensitive(action_button, TRUE);
 
 	/* Create simple combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Append options to combo box */
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), "Novelty");
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), "Rare");
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), "Genes");
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), "Alien");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "Novelty");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "Rare");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "Genes");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "Alien");
 
 	/* Set first choice */
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
@@ -9268,11 +9308,11 @@ int gui_choose_oort_kind(game *g, int who)
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(combo, "key-signal", window_accel,
-	                           GDK_F12, 0, 0);
+	                           GDK_KEY_F12, 0, 0);
 	gtk_widget_add_accelerator(combo, "up-signal", window_accel,
-	                           GDK_Up, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Up, GDK_SHIFT_MASK, 0);
 	gtk_widget_add_accelerator(combo, "down-signal", window_accel,
-	                           GDK_Down, GDK_SHIFT_MASK, 0);
+	                           GDK_KEY_Down, GDK_SHIFT_MASK, 0);
 
 	/* Connect key signals */
 	g_signal_connect(G_OBJECT(combo), "key-signal",
@@ -10009,7 +10049,7 @@ void modify_gui(int reset_card)
 	for ( ; i < MAX_PLAYER; i++)
 	{
 		/* Hide status */
-		gtk_widget_hide_all(player_box[i]);
+		gtk_widget_hide(player_box[i]);
 	}
 
 	/* Show/hide separators */
@@ -10594,6 +10634,21 @@ static void read_prefs(void)
 }
 
 /*
+ * Set a string value in the preferences file.
+ *
+ * Skip NULL values, which would otherwise trigger an assertion failure
+ * inside g_key_file_set_string.
+ */
+static void save_pref_string(char *group, char *key, char *value)
+{
+	/* Do nothing if value is unset */
+	if (!value) return;
+
+	/* Set value */
+	g_key_file_set_string(pref_file, group, key, value);
+}
+
+/*
  * Save preferences to file.
  */
 void save_prefs(void)
@@ -10613,7 +10668,7 @@ void save_prefs(void)
 	/* Set game options */
 	g_key_file_set_integer(pref_file, "game", "num_players",
 	                       opt.num_players);
-	g_key_file_set_string(pref_file, "game", "name", opt.player_name);
+	save_pref_string("game", "name", opt.player_name);
 	g_key_file_set_integer(pref_file, "game", "expansion", opt.expanded);
 	g_key_file_set_boolean(pref_file, "game", "advanced", opt.advanced);
 	g_key_file_set_boolean(pref_file, "game", "promo", opt.promo);
@@ -10622,7 +10677,7 @@ void save_prefs(void)
 	                       opt.disable_takeover);
 
 	/* Set campaign (if any) */
-	g_key_file_set_string(pref_file, "game", "campaign", opt.campaign_name);
+	save_pref_string("game", "campaign", opt.campaign_name);
 
 	/* Set GUI options */
 	g_key_file_set_integer(pref_file, "gui", "full_reduced",
@@ -10657,36 +10712,27 @@ void save_prefs(void)
 		                   opt.discard_log);
 
 	/* Set folder location options */
-	g_key_file_set_string(pref_file, "folders", "last_save",
-	                      opt.last_save);
-	g_key_file_set_string(pref_file, "folders", "data_folder",
-	                      opt.data_folder);
-	g_key_file_set_string(pref_file, "folders", "export_folder",
-	                      opt.export_folder);
+	save_pref_string("folders", "last_save", opt.last_save);
+	save_pref_string("folders", "data_folder", opt.data_folder);
+	save_pref_string("folders", "export_folder", opt.export_folder);
 
 	/* Set multiplayer options */
-	g_key_file_set_string(pref_file, "multiplayer", "server_name",
-	                      opt.server_name);
+	save_pref_string("multiplayer", "server_name", opt.server_name);
 	g_key_file_set_integer(pref_file, "multiplayer", "server_port",
 	                       opt.server_port);
-	g_key_file_set_string(pref_file, "multiplayer", "username",
-	                      opt.username);
-	g_key_file_set_string(pref_file, "multiplayer", "password",
-	                      opt.password);
+	save_pref_string("multiplayer", "username", opt.username);
+	save_pref_string("multiplayer", "password", opt.password);
 
 	/* Set multiplayer game creation options */
-	g_key_file_set_string(pref_file, "multiplayer", "game_desc",
-	                      opt.game_desc);
-	g_key_file_set_string(pref_file, "multiplayer", "game_pass",
-	                      opt.game_pass);
+	save_pref_string("multiplayer", "game_desc", opt.game_desc);
+	save_pref_string("multiplayer", "game_pass", opt.game_pass);
 	g_key_file_set_integer(pref_file, "multiplayer", "min_player",
 	                       opt.multi_min);
 	g_key_file_set_integer(pref_file, "multiplayer", "max_player",
 	                       opt.multi_max);
 
 	/* Set export options */
-	g_key_file_set_string(pref_file, "export", "style_sheet",
-	                      opt.export_style_sheet);
+	save_pref_string("export", "style_sheet", opt.export_style_sheet);
 
 	/* Open file for writing */
 	fff = fopen(path, "w");
@@ -11479,7 +11525,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_window_set_title(GTK_WINDOW(dialog), TITLE);
 
 	/* Create hbox to hold player name label and entry */
-	name_box = gtk_hbox_new(FALSE, 0);
+	name_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Create name label */
 	name_label = gtk_label_new("Player name:");
@@ -11509,10 +11555,10 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_box_pack_start(GTK_BOX(name_box), name_entry, FALSE, TRUE, 0);
 
 	/* Pack name box into dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), name_box);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), name_box);
 
 	/* Create vbox to hold expansion selection radio buttons */
-	exp_box = gtk_vbox_new(FALSE, 0);
+	exp_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Loop over expansion levels */
 	for (i = 0; exp_names[i]; i++)
@@ -11548,10 +11594,10 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(exp_frame), exp_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), exp_frame);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), exp_frame);
 
 	/* Create vbox to hold player selection radio buttons */
-	player_box = gtk_vbox_new(FALSE, 0);
+	player_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Clear current radio button widget */
 	radio = NULL;
@@ -11593,7 +11639,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(player_frame), player_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), player_frame);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), player_frame);
 
 	/* Create check box for two-player advanced game */
 	advanced_check = gtk_check_button_new_with_label("Two-player advanced");
@@ -11603,7 +11649,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	                             opt.advanced);
 
 	/* Add checkbox to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  advanced_check);
 
 #if 0
@@ -11614,7 +11660,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(promo_check), opt.promo);
 
 	/* Add checkbox to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), promo_check);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), promo_check);
 #endif
 
 	/* Create check box for disabled goals */
@@ -11625,7 +11671,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	                             opt.disable_goal);
 
 	/* Add checkbox to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  disable_goal_check);
 
 	/* Create check box for disabled takeovers */
@@ -11637,11 +11683,11 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	                             opt.disable_takeover);
 
 	/* Add checkbox to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  disable_takeover_check);
 
 	/* Create vbox to hold seed specification widgets */
-	seed_box = gtk_vbox_new(FALSE, 0);
+	seed_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create checkbox for specifying custom seed */
 	custom_seed_check = gtk_check_button_new_with_label("Specify custom seed");
@@ -11654,7 +11700,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_box_pack_start(GTK_BOX(seed_box), custom_seed_check, FALSE, TRUE, 0);
 
 	/* Create hbox to hold seed label and entry */
-	seed_value_box = gtk_hbox_new(FALSE, 0);
+	seed_value_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Create seed label */
 	seed_label = gtk_label_new("Value:");
@@ -11692,7 +11738,7 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(seed_frame), seed_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), seed_frame);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), seed_frame);
 
 	/* Update sensitivites */
 	update_sensitivity();
@@ -11829,13 +11875,13 @@ static void select_campaign(GtkMenuItem *menu_item, gpointer data)
 	                     "Race for the Galaxy " VERSION);
 
 	/* Set spacing */
-	gtk_box_set_spacing(GTK_BOX(GTK_DIALOG(dialog)->vbox), 5);
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), 5);
 
 	/* Create combo box */
-	combo = gtk_combo_box_new_text();
+	combo = gtk_combo_box_text_new();
 
 	/* Add "no campaign" option */
-	gtk_combo_box_append_text(GTK_COMBO_BOX(combo), "None");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "None");
 
 	/* Assume no campaign */
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
@@ -11844,7 +11890,7 @@ static void select_campaign(GtkMenuItem *menu_item, gpointer data)
 	for (i = 0; i < num_campaign; i++)
 	{
 		/* Add campaign name to combo box */
-		gtk_combo_box_append_text(GTK_COMBO_BOX(combo),
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo),
 		                          camp_library[i].name);
 
 		/* Check for currently active */
@@ -11857,13 +11903,13 @@ static void select_campaign(GtkMenuItem *menu_item, gpointer data)
 	}
 
 	/* Add combo box to dialog */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), combo);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), combo);
 
 	/* Create frame to hold campaign description */
 	frame = gtk_frame_new("Campaign description");
 
 	/* Add frame to dialog */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), frame);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), frame);
 
 	/* Add campaign description label */
 	campaign_desc = gtk_label_new("");
@@ -11988,7 +12034,7 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	                                     GTK_RESPONSE_REJECT, NULL);
 
 	/* Make some space */
-	gtk_box_set_spacing(GTK_BOX(GTK_DIALOG(dialog)->vbox), 4);
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), 4);
 
 	/* Set window title */
 	gtk_window_set_title(GTK_WINDOW(dialog), TITLE);
@@ -11998,7 +12044,7 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	status_frame = gtk_frame_new("Game status");
 
 	/* Create vbox to hold game status options */
-	status_box = gtk_vbox_new(FALSE, 0);
+	status_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create toggle button for hiding card image */
 	hide_card_button = gtk_check_button_new_with_label("Hide card");
@@ -12024,7 +12070,7 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	                 GTK_FILL, GTK_FILL, 3, 0);
 
 	/* Create card size scale */
-	card_size_scale = gtk_hscale_new_with_range(150, CARD_WIDTH, 10);
+	card_size_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 150, CARD_WIDTH, 10);
 
 	/* Do not display value */
 	gtk_scale_set_draw_value(GTK_SCALE(card_size_scale), FALSE);
@@ -12056,7 +12102,7 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	                 GTK_FILL, GTK_FILL, 3, 0);
 
 	/* Create log width scale */
-	log_width_scale = gtk_hscale_new_with_range(150, CARD_WIDTH * 2, 10);
+	log_width_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 150, CARD_WIDTH * 2, 10);
 
 	/* Do not display value */
 	gtk_scale_set_draw_value(GTK_SCALE(log_width_scale), FALSE);
@@ -12090,12 +12136,12 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(status_frame), status_box);
 
 	/* Add status fram to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  status_frame);
 
 	/* ---- Game view ---- */
 	/* Create vbox to hold game view check boxes */
-	game_view_box = gtk_vbox_new(FALSE, 0);
+	game_view_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create toggle button for shrinking opponent areas */
 	shrink_button = gtk_check_button_new_with_label("Shrink Opponents");
@@ -12179,12 +12225,12 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(game_view_frame), game_view_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  game_view_frame);
 
 	/* ---- Interface options ---- */
 	/* Create vbox to hold interface check boxes */
-	interface_box = gtk_vbox_new(FALSE, 0);
+	interface_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create toggle button for auto selection */
 	auto_select_button =
@@ -12209,12 +12255,12 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(interface_frame), interface_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  interface_frame);
 
 	/* ---- Log options ---- */
 	/* Create vbox to hold log check boxes */
-	log_box = gtk_vbox_new(FALSE, 0);
+	log_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create toggle button for colored log */
 	colored_log_button = gtk_check_button_new_with_label("Colored log");
@@ -12265,7 +12311,7 @@ static void gui_options(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(log_frame), log_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  log_frame);
 
 	/* ---- End ---- */
@@ -12354,14 +12400,14 @@ static void advanced_options(GtkMenuItem *menu_item, gpointer data)
 	                                     GTK_RESPONSE_REJECT, NULL);
 
 	/* Make some space */
-	gtk_box_set_spacing(GTK_BOX(GTK_DIALOG(dialog)->vbox), 4);
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), 4);
 
 	/* Set window title */
 	gtk_window_set_title(GTK_WINDOW(dialog), TITLE);
 
 	/* ---- Autosave options ---- */
 	/* Create vbox to hold file options check boxes */
-	autosave_box = gtk_vbox_new(FALSE, 0);
+	autosave_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create toggle button for autosaving */
 	autosave_button = gtk_check_button_new_with_label("Autosave");
@@ -12392,15 +12438,15 @@ static void advanced_options(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(autosave_frame), autosave_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  autosave_frame);
 
 	/* ---- Export options ---- */
 	/* Create vbox to hold export widgets */
-	export_box = gtk_vbox_new(FALSE, 0);
+	export_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create hbox to hold style sheet label and entry */
-	style_sheet_box = gtk_hbox_new(FALSE, 0);
+	style_sheet_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Create style sheet label */
 	style_sheet_label = gtk_label_new("Export style sheet:");
@@ -12464,7 +12510,7 @@ static void advanced_options(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(export_frame), export_box);
 
 	/* Add frame to dialog box */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox),
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  export_frame);
 
 	/* ---- End ---- */
@@ -13048,7 +13094,7 @@ static void debug_card_dialog(GtkMenuItem *menu_item, gpointer data)
 	                               GTK_POLICY_ALWAYS);
 
 	/* Add scrollable list view to dialog */
-	gtk_box_pack_start(GTK_BOX(GTK_DIALOG(dialog)->vbox), list_scroll,
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), list_scroll,
 	                   TRUE, TRUE, 0);
 
 	/* Show everything */
@@ -13161,7 +13207,7 @@ static void debug_ai_dialog(GtkMenuItem *menu_item, gpointer data)
 	label = gtk_label_new("Role choice probabilities:");
 
 	/* Pack label */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), label);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), label);
 
 	/* Create table for role probabilities */
 	table = gtk_table_new(real_game.num_players + 1, num_action + 1, FALSE);
@@ -13206,13 +13252,13 @@ static void debug_ai_dialog(GtkMenuItem *menu_item, gpointer data)
 	}
 
 	/* Add table to dialog */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), table);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), table);
 
 	/* Create label */
 	label = gtk_label_new("Win probabilities:");
 
 	/* Pack label */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), label);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), label);
 
 	/* Create table for win probabilities */
 	table = gtk_table_new(real_game.num_players + 1,
@@ -13258,13 +13304,13 @@ static void debug_ai_dialog(GtkMenuItem *menu_item, gpointer data)
 	}
 
 	/* Add table to dialog */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), table);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), table);
 
 	/* Create label */
 	label = gtk_label_new("Action scores:");
 
 	/* Pack label */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), label);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), label);
 
 	/* Create table for role probabilities */
 	table = gtk_table_new(real_game.num_players + 1, num_action + 1, FALSE);
@@ -13309,7 +13355,7 @@ static void debug_ai_dialog(GtkMenuItem *menu_item, gpointer data)
 	}
 
 	/* Add table to dialog */
-	gtk_container_add(GTK_CONTAINER(GTK_DIALOG(dialog)->vbox), table);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), table);
 
 	/* Show everything */
 	gtk_widget_show_all(dialog);
@@ -13770,7 +13816,7 @@ int main(int argc, char *argv[])
 	}
 
 	/* Create main vbox to hold menu bar, then rest of game area */
-	main_vbox = gtk_vbox_new(FALSE, 0);
+	main_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create menu bar */
 	menu_bar = gtk_menu_bar_new();
@@ -14007,36 +14053,38 @@ int main(int argc, char *argv[])
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(help_item), help_menu);
 
 	/* Create main hbox to contain status box and game area box */
-	main_hbox = gtk_hbox_new(FALSE, 0);
+	main_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Create left vbox for status information */
-	left_vbox = gtk_vbox_new(FALSE, 0);
+	left_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create "card view" image */
 	full_image = gtk_image_new();
 
 	/* Create separator for image box */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Pack image and separator into left vbox */
 	gtk_box_pack_start(GTK_BOX(left_vbox), full_image, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(left_vbox), h_sep, FALSE, FALSE, 0);
 
 	/* Create game status label */
-	game_status = gtk_hbox_new(TRUE, 0);
+	game_status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_box_set_homogeneous(GTK_BOX(game_status), TRUE);
 
 	/* Create separator for status info */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Add game status to status vbox */
 	gtk_box_pack_start(GTK_BOX(left_vbox), game_status, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(left_vbox), h_sep, FALSE, FALSE, 0);
 
 	/* Create hbox for phase buttons/indicators */
-	phase_box = gtk_hbox_new(TRUE, 0);
+	phase_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_box_set_homogeneous(GTK_BOX(phase_box), TRUE);
 
 	/* Create separator between our area and phase indicator */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Pack status area and separator */
 	gtk_box_pack_start(GTK_BOX(left_vbox), phase_box, FALSE, TRUE, 0);
@@ -14104,8 +14152,8 @@ int main(int argc, char *argv[])
 	message_end = gtk_text_buffer_create_mark(message_buffer, NULL,
 	                                          &end_iter, FALSE);
 
-	/* Connect "expose-event" */
-	g_signal_connect_after(G_OBJECT(message_view), "expose-event",
+	/* Connect "draw" */
+	g_signal_connect_after(G_OBJECT(message_view), "draw",
 	                       G_CALLBACK(message_view_expose), NULL);
 
 
@@ -14132,25 +14180,26 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(left_vbox), msg_scroll, TRUE, TRUE, 0);
 
 	/* Create right vbox for game area */
-	right_vbox = gtk_vbox_new(FALSE, 0);
+	right_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create table area box */
-	table_box = gtk_hbox_new(FALSE, 0);
+	table_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Create area to display active goals */
-	goal_area = gtk_fixed_new();
-
-	/* Give widget its own window */
-	gtk_fixed_set_has_window(GTK_FIXED(goal_area), TRUE);
+	/* Use a GtkLayout instead of GtkFixed: its size request does not
+	 * grow with its children, which would otherwise create a feedback
+	 * loop (bigger area -> bigger cards -> bigger size request -> ...)
+	 * since a GTK3 window cannot shrink below its natural size. */
+	goal_area = gtk_layout_new(NULL, NULL);
 
 	/* Set goal area minimum width */
 	gtk_widget_set_size_request(goal_area, 70, 0);
 
 	/* Create vbox for active card areas */
-	active_box = gtk_vbox_new(FALSE, 0);
+	active_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* Create area for opponents */
-	top_box = gtk_hbox_new(FALSE, 0);
+	top_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Create size group for opponent boxes */
 	top_size_group = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
@@ -14159,10 +14208,10 @@ int main(int argc, char *argv[])
 	for (i = 0; i < MAX_PLAYER; i++)
 	{
 		/* Create box to hold status and table area for this player */
-		player_box[i] = gtk_vbox_new(FALSE, 0);
+		player_box[i] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 		/* Create box to hold player status information */
-		player_status[i] = gtk_hbox_new(FALSE, 0);
+		player_status[i] = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 		/* Create event box to put status in window */
 		event = gtk_event_box_new();
@@ -14173,25 +14222,18 @@ int main(int argc, char *argv[])
 		/* Save status area pointer */
 		orig_status[i] = player_status[i];
 
-		/* Create area for active cards */
-		area = gtk_fixed_new();
+		/* Create area for active cards (GtkLayout: see goal_area) */
+		area = gtk_layout_new(NULL, NULL);
 
 		/* Save area pointer */
 		player_area[i] = area;
 		orig_area[i] = area;
-
-		/* Give widget its own window */
-		gtk_fixed_set_has_window(GTK_FIXED(area), TRUE);
 
 		/* Lookup player's color */
 		gdk_color_parse(player_colors[i], &color);
 
 		/* Set area's background color */
 		gtk_widget_modify_bg(area, GTK_STATE_NORMAL, &color);
-
-		/* Have area negotiate new size when needed */
-		g_signal_connect(G_OBJECT(area), "size-request",
-				 G_CALLBACK(table_request), NULL);
 
 		/* Pack status box and table area into hbox */
 		gtk_box_pack_start(GTK_BOX(player_box[i]), area, TRUE, TRUE, 0);
@@ -14202,7 +14244,7 @@ int main(int argc, char *argv[])
 		if (i != player_us)
 		{
 			/* Create separator */
-			player_sep[i] = gtk_vseparator_new();
+			player_sep[i] = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
 
 			/* Pack separator between opponent boxes */
 			gtk_box_pack_start(GTK_BOX(top_box), player_sep[i],
@@ -14243,7 +14285,7 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(active_box), top_scroll, TRUE, TRUE, 0);
 
 	/* Create separator between opponent and our area */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Pack separator and our table area */
 	gtk_box_pack_start(GTK_BOX(active_box), h_sep, FALSE, TRUE, 0);
@@ -14251,21 +14293,17 @@ int main(int argc, char *argv[])
 	                   TRUE, 0);
 
 	/* Create separator between goal area and active area */
-	v_sep = gtk_vseparator_new();
+	v_sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
 
 	/* Pack goal and active areas into table box */
 	gtk_box_pack_start(GTK_BOX(table_box), active_box, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(table_box), v_sep, FALSE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(table_box), goal_area, FALSE, TRUE, 0);
 
-	/* Create area for our hand of cards */
-	hand_area = gtk_fixed_new();
+	/* Create area for our hand of cards (GtkLayout: see goal_area) */
+	hand_area = gtk_layout_new(NULL, NULL);
 
-	/* Have hand area negotiate new size when needed */
-	g_signal_connect(G_OBJECT(hand_area), "size-request",
-	                 G_CALLBACK(hand_request), NULL);
-
-	/* Redraw card area when resized */
+	/* Redraw card area when resized (also negotiates height-for-width) */
 	g_signal_connect(G_OBJECT(hand_area), "size-allocate",
 	                 G_CALLBACK(hand_allocated), NULL);
 
@@ -14274,7 +14312,7 @@ int main(int argc, char *argv[])
 	                 G_CALLBACK(goal_allocated), NULL);
 
 	/* Create box for action area */
-	action_box = gtk_hbox_new(FALSE, 0);
+	action_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
 	/* Set minimum height for action box */
 	gtk_widget_set_size_request(action_box, -1, 35);
@@ -14291,10 +14329,10 @@ int main(int argc, char *argv[])
 
 	/* Also attach Shift+Enter */
 	gtk_widget_add_accelerator(GTK_WIDGET(action_button), "clicked",
-		window_accel, GDK_Return, GDK_SHIFT_MASK, 0);
+		window_accel, GDK_KEY_Return, GDK_SHIFT_MASK, 0);
 
 	/* Set CAN_DEFAULT flag on action button */
-	GTK_WIDGET_SET_FLAGS(action_button, GTK_CAN_DEFAULT);
+	gtk_widget_set_can_default(action_button, TRUE);
 
 	/* Set action button as default widget */
 	gtk_window_set_default(GTK_WINDOW(window), action_button);
@@ -14307,21 +14345,21 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(right_vbox), table_box, TRUE, TRUE, 0);
 
 	/* Create separator between phase indicator and action area */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Pack separator and action area */
 	gtk_box_pack_start(GTK_BOX(right_vbox), h_sep, FALSE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(right_vbox), action_box, FALSE, TRUE, 0);
 
 	/* Create separator between action area and hand area */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Pack separator and hand area */
 	gtk_box_pack_start(GTK_BOX(right_vbox), h_sep, FALSE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(right_vbox), hand_area, FALSE, TRUE, 0);
 
 	/* Create vertical separators between areas */
-	v_sep = gtk_vseparator_new();
+	v_sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
 
 	/* Pack vbox's into main hbox */
 	gtk_box_pack_start(GTK_BOX(main_hbox), left_vbox, FALSE, TRUE, 0);
@@ -14329,7 +14367,7 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(main_hbox), right_vbox, TRUE, TRUE, 0);
 
 	/* Create vbox for lobby window elements */
-	lobby_vbox = gtk_vbox_new(FALSE, 5);
+	lobby_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
 
 	/* Create list of open games */
 	game_list = gtk_tree_store_new(14,
@@ -14409,7 +14447,7 @@ int main(int argc, char *argv[])
 	                               GTK_POLICY_AUTOMATIC);
 
 	/* Create hbox for game join/create buttons */
-	join_hbox = gtk_hbox_new(FALSE, 5);
+	join_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
 
 	/* Create button for creating new game */
 	create_button = gtk_button_new_with_mnemonic("C_reate Game");
@@ -14420,7 +14458,7 @@ int main(int argc, char *argv[])
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(create_button, "key-signal",
-	                           window_accel, GDK_r, MASK_PRIMARY, 0);
+	                           window_accel, GDK_KEY_r, MASK_PRIMARY, 0);
 
 	/* Connect key-signal */
 	g_signal_connect(G_OBJECT(create_button), "key-signal",
@@ -14435,7 +14473,7 @@ int main(int argc, char *argv[])
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(join_button, "key-signal",
-	                           window_accel, GDK_j, MASK_PRIMARY, 0);
+	                           window_accel, GDK_KEY_j, MASK_PRIMARY, 0);
 
 	/* Connect key-signal */
 	g_signal_connect(G_OBJECT(join_button), "key-signal",
@@ -14450,7 +14488,7 @@ int main(int argc, char *argv[])
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(leave_button, "key-signal",
-	                           window_accel, GDK_l, MASK_PRIMARY, 0);
+	                           window_accel, GDK_KEY_l, MASK_PRIMARY, 0);
 
 	/* Connect key-signal */
 	g_signal_connect(G_OBJECT(leave_button), "key-signal",
@@ -14465,7 +14503,7 @@ int main(int argc, char *argv[])
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(kick_button, "key-signal",
-	                           window_accel, GDK_k, MASK_PRIMARY, 0);
+	                           window_accel, GDK_KEY_k, MASK_PRIMARY, 0);
 
 	/* Connect key-signal */
 	g_signal_connect(G_OBJECT(kick_button), "key-signal",
@@ -14480,7 +14518,7 @@ int main(int argc, char *argv[])
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(addai_button, "key-signal",
-	                           window_accel, GDK_i, MASK_PRIMARY, 0);
+	                           window_accel, GDK_KEY_i, MASK_PRIMARY, 0);
 
 	/* Connect key-signal */
 	g_signal_connect(G_OBJECT(addai_button), "key-signal",
@@ -14495,7 +14533,7 @@ int main(int argc, char *argv[])
 
 	/* Add handler for keypresses */
 	gtk_widget_add_accelerator(start_button, "key-signal",
-	                           window_accel, GDK_s, MASK_PRIMARY, 0);
+	                           window_accel, GDK_KEY_s, MASK_PRIMARY, 0);
 
 	/* Connect key-signal */
 	g_signal_connect(G_OBJECT(start_button), "key-signal",
@@ -14520,7 +14558,7 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(join_hbox), label, TRUE, TRUE, 0);
 
 	/* Create separator between games and buttons */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Add open game area to lobby */
 	gtk_box_pack_start(GTK_BOX(lobby_vbox), games_scroll, TRUE, TRUE, 0);
@@ -14528,7 +14566,7 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(lobby_vbox), join_hbox, FALSE, TRUE, 0);
 
 	/* Create hbox for lobby users and chat area */
-	chat_hbox = gtk_hbox_new(FALSE, 5);
+	chat_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
 
 	/* Create list of online users */
 	user_list = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_INT);
@@ -14598,7 +14636,7 @@ int main(int argc, char *argv[])
 	                               GTK_POLICY_ALWAYS);
 
 	/* Create separator between user list and chat view */
-	v_sep = gtk_vseparator_new();
+	v_sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
 
 	/* Add user view and chat view to chat hbox */
 	gtk_box_pack_start(GTK_BOX(chat_hbox), users_scroll, FALSE, FALSE, 0);
@@ -14606,14 +14644,14 @@ int main(int argc, char *argv[])
 	gtk_box_pack_start(GTK_BOX(chat_hbox), chat_scroll, TRUE, TRUE, 0);
 
 	/* Create separator between buttons and chat */
-	h_sep = gtk_hseparator_new();
+	h_sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 
 	/* Add chat box to lobby vbox */
 	gtk_box_pack_start(GTK_BOX(lobby_vbox), h_sep, FALSE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(lobby_vbox), chat_hbox, TRUE, TRUE, 0);
 
 	/* Create hbox for chat entry area */
-	entry_hbox = gtk_hbox_new(FALSE, 5);
+	entry_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
 
 	/* Create label for our username */
 	entry_label = gtk_label_new("");
