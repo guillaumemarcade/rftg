@@ -9910,6 +9910,9 @@ static void apply_options(void)
 	/* Set takeover disabled */
 	real_game.takeover_disabled = opt.disable_takeover;
 
+	/* Set harmless AI flag */
+	real_game.harmless_ai = opt.harmless_ai;
+
 	/* Check for custom seed value */
 	if (opt.customize_seed)
 	{
@@ -10539,6 +10542,8 @@ static void read_prefs(void)
 	                                          "no_goals", NULL);
 	opt.disable_takeover = g_key_file_get_boolean(pref_file, "game",
 	                                              "no_takeover", NULL);
+	opt.harmless_ai = g_key_file_get_boolean(pref_file, "game",
+	                                         "harmless_ai", NULL);
 	/* Read campaign options */
 	opt.campaign_name = g_key_file_get_string(pref_file, "game", "campaign",
 	                                          NULL);
@@ -10675,6 +10680,8 @@ void save_prefs(void)
 	g_key_file_set_boolean(pref_file, "game", "no_goals", opt.disable_goal);
 	g_key_file_set_boolean(pref_file, "game", "no_takeover",
 	                       opt.disable_takeover);
+	g_key_file_set_boolean(pref_file, "game", "harmless_ai",
+	                       opt.harmless_ai);
 
 	/* Set campaign (if any) */
 	save_pref_string("game", "campaign", opt.campaign_name);
@@ -11301,6 +11308,7 @@ static GtkWidget *num_players_radio[MAX_PLAYER];
 static GtkWidget *advanced_check;
 static GtkWidget *disable_goal_check;
 static GtkWidget *disable_takeover_check;
+static GtkWidget *harmless_ai_check;
 static GtkWidget *name_entry;
 static GtkWidget *custom_seed_check;
 static GtkWidget *seed_entry;
@@ -11686,6 +11694,18 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
 	                  disable_takeover_check);
 
+	/* Create check box for harmless AI */
+	harmless_ai_check =
+	                gtk_check_button_new_with_label("Harmless AI players");
+
+	/* Set checkbox status */
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(harmless_ai_check),
+	                             opt.harmless_ai);
+
+	/* Add checkbox to dialog box */
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),
+	                  harmless_ai_check);
+
 	/* Create vbox to hold seed specification widgets */
 	seed_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
@@ -11783,6 +11803,10 @@ static void gui_new_parameters(GtkMenuItem *menu_item, gpointer data)
 		opt.disable_takeover = (opt.expanded >= 2) && (opt.expanded <= 3) &&
 		                gtk_toggle_button_get_active(
 		                     GTK_TOGGLE_BUTTON(disable_takeover_check));
+
+		/* Set harmless AI flag */
+		opt.harmless_ai = gtk_toggle_button_get_active(
+		                     GTK_TOGGLE_BUTTON(harmless_ai_check));
 
 		/* Set custom seed flag */
 		opt.customize_seed = gtk_toggle_button_get_active(
@@ -13715,6 +13739,26 @@ int main(int argc, char *argv[])
 		{
 			/* Set takeovers off */
 			opt.disable_takeover = TRUE;
+
+			/* Start new game */
+			restart_loop = RESTART_NEW;
+		}
+
+		/* Check for harmless AI on */
+		else if (!strcmp(argv[i], "-harmless"))
+		{
+			/* Set harmless AI on */
+			opt.harmless_ai = TRUE;
+
+			/* Start new game */
+			restart_loop = RESTART_NEW;
+		}
+
+		/* Check for harmless AI off */
+		else if (!strcmp(argv[i], "-noharmless"))
+		{
+			/* Set harmless AI off */
+			opt.harmless_ai = FALSE;
 
 			/* Start new game */
 			restart_loop = RESTART_NEW;

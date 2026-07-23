@@ -5561,6 +5561,9 @@ static int ai_choose_place(game *g, int who, int list[], int num, int phase,
 	int i, which, best = -1;
 	double score, b_s;
 
+	/* Harmless AI never places cards on its tableau */
+	if (g->harmless_ai && g->p[who].ai) return -1;
+
 	/* Check for real game */
 	if (!g->simulation)
 	{
@@ -6148,6 +6151,9 @@ static int ai_choose_takeover(game *g, int who, int list[], int *num,
 	int best = -1, best_special = 0;
 	int match;
 	int i, j, k;
+
+	/* Harmless AI never takes over opponents' worlds */
+	if (g->harmless_ai && g->p[who].ai) return -1;
 
 	/* Simulate game */
 	simulate_game(&sim, g, who);

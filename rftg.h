@@ -913,6 +913,9 @@ typedef struct game
 	/* Disable takeovers in second (or later) expansion */
 	int8_t takeover_disabled;
 
+	/* AI players are harmless (never place cards except start world) */
+	int8_t harmless_ai;
+
 	/* Include promo start worlds in deck */
 	int8_t promo;
 

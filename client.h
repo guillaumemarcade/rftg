@@ -40,6 +40,9 @@ typedef struct options
 	/* Disable takeovers */
 	int disable_takeover;
 
+	/* Make AI players harmless (never place cards except start world) */
+	int harmless_ai;
+
 	/* Customize seed */
 	int customize_seed;
 
